@@ -48,6 +48,29 @@ class RecurrenceCalculator {
         .toList(growable: false);
   }
 
+  /// Every occurrence of [task] from its anchor up to and including [until]
+  /// (defaults to end-of-today, local). Returns empty when the anchor
+  /// itself is past [until].
+  ///
+  /// Unlike [nextOccurrences] this is range-bounded rather than count-
+  /// bounded — the caller doesn't have to guess how many firings could
+  /// fall in the window. Used by the All Tasks screen to render one card
+  /// per historical occurrence of a recurring task.
+  List<DateTime> occurrencesUpTo(Task task, {DateTime? until}) {
+    final anchor = task.anchorDateTime;
+    final endInclusive = until ?? _endOfToday();
+    if (anchor.isAfter(endInclusive)) return const [];
+
+    return task.recurrence.when(
+      once: () => [anchor],
+      daily: () => _dailyUpTo(anchor, task.time, endInclusive),
+      weekly: (weekdays) =>
+          _weeklyUpTo(anchor, task.time, weekdays, endInclusive),
+      monthly: (daysOfMonth) =>
+          _monthlyUpTo(anchor, task.time, daysOfMonth, endInclusive),
+    );
+  }
+
   // ---- private helpers -------------------------------------------------
 
   List<DateTime> _onceOccurrences(DateTime anchor, DateTime from) {
@@ -142,6 +165,79 @@ class RecurrenceCalculator {
       }
       cursor = DateTime(cursor.year, cursor.month + 1);
       scanned++;
+    }
+    return results;
+  }
+
+  // ---- range-bounded (occurrencesUpTo) --------------------------------
+
+  DateTime _endOfToday() {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day, 23, 59, 59, 999);
+  }
+
+  List<DateTime> _dailyUpTo(
+    DateTime anchor,
+    TimeOfDayValue time,
+    DateTime endInclusive,
+  ) {
+    final results = <DateTime>[];
+    var day = _dateOnly(anchor);
+    while (true) {
+      final candidate = time.applyTo(day);
+      if (candidate.isAfter(endInclusive)) break;
+      if (!candidate.isBefore(anchor)) results.add(candidate);
+      day = day.add(const Duration(days: 1));
+    }
+    return results;
+  }
+
+  List<DateTime> _weeklyUpTo(
+    DateTime anchor,
+    TimeOfDayValue time,
+    Set<int> weekdays,
+    DateTime endInclusive,
+  ) {
+    if (weekdays.isEmpty) return const [];
+    final results = <DateTime>[];
+    var day = _dateOnly(anchor);
+    while (true) {
+      final candidate = time.applyTo(day);
+      if (candidate.isAfter(endInclusive)) break;
+      if (weekdays.contains(day.weekday) && !candidate.isBefore(anchor)) {
+        results.add(candidate);
+      }
+      day = day.add(const Duration(days: 1));
+    }
+    return results;
+  }
+
+  List<DateTime> _monthlyUpTo(
+    DateTime anchor,
+    TimeOfDayValue time,
+    Set<int> daysOfMonth,
+    DateTime endInclusive,
+  ) {
+    if (daysOfMonth.isEmpty) return const [];
+    final results = <DateTime>[];
+    var cursor = DateTime(anchor.year, anchor.month);
+    final sortedDays = daysOfMonth.toList()..sort();
+    while (true) {
+      // Bail as soon as day 1 of the cursor month is past the window —
+      // every candidate day in this and later months will be too.
+      final firstOfMonth =
+          time.applyTo(DateTime(cursor.year, cursor.month, 1));
+      if (firstOfMonth.isAfter(endInclusive)) break;
+
+      final lastDay = _lastDayOfMonth(cursor.year, cursor.month);
+      for (final d in sortedDays) {
+        if (d > lastDay) continue; // e.g. 31 in Feb — skip per PRD.
+        final candidate =
+            time.applyTo(DateTime(cursor.year, cursor.month, d));
+        if (candidate.isAfter(endInclusive)) break;
+        if (!candidate.isBefore(anchor)) results.add(candidate);
+      }
+      cursor = DateTime(cursor.year, cursor.month + 1);
     }
     return results;
   }

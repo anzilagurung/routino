@@ -1,30 +1,29 @@
 import '../entity/completion_status.dart';
-import '../entity/task.dart';
-import '../entity/task_completion.dart';
 import '../entity/task_filter.dart';
+import '../entity/task_occurrence.dart';
 
-/// Applies a [TaskFilter] to a list of tasks.
+/// Applies a [TaskFilter] to a list of [TaskOccurrence]s.
 ///
-/// The date/range filter matches the task's ANCHOR date — i.e. the "date
-/// you set when creating the task", the same value shown in Task Details.
-/// Recurring tasks are not expanded into generated occurrences here; that
-/// would make the filter mean "any day this task ever fires", which read
-/// as noise to users who think of each task as having one canonical date.
+/// The date/range filter matches the occurrence's `scheduledAt` — so
+/// filtering "Sep 18" surfaces every recurring firing that lands on
+/// Sep 18, not only tasks whose anchor is Sep 18. Combined with the
+/// occurrence-expansion providers, this makes the All Tasks screen
+/// consistent with the way Home resolves recurring tasks.
 ///
-/// Completion filtering requires the caller to pass the current completions
-/// list; without it, [CompletionStatus.completed] and [pending] act as
-/// "match nothing / everything" respectively.
+/// Completion filtering reads `occurrence.completed` directly; the caller
+/// is responsible for joining occurrences with completion records before
+/// passing them in.
 class TaskFilterService {
   const TaskFilterService();
 
-  List<Task> apply(
-    List<Task> tasks,
-    TaskFilter filter, {
-    List<TaskCompletion> completions = const [],
-  }) {
-    if (filter.isEmpty) return tasks;
+  List<TaskOccurrence> applyToOccurrences(
+    List<TaskOccurrence> occurrences,
+    TaskFilter filter,
+  ) {
+    if (filter.isEmpty) return occurrences;
 
-    return tasks.where((task) {
+    return occurrences.where((occ) {
+      final task = occ.task;
       if (filter.frequency != null &&
           task.recurrence.frequency != filter.frequency) {
         return false;
@@ -40,36 +39,23 @@ class TaskFilterService {
         final rangeStart = _dateOnly(filter.range!.start);
         final exclusiveEnd =
             _dateOnly(filter.range!.end).add(const Duration(days: 1));
-        final anchor = task.anchorDateTime;
-        if (anchor.isBefore(rangeStart) || !anchor.isBefore(exclusiveEnd)) {
+        if (occ.scheduledAt.isBefore(rangeStart) ||
+            !occ.scheduledAt.isBefore(exclusiveEnd)) {
           return false;
         }
       }
       if (filter.completionStatus != CompletionStatus.all) {
-        final done = _isTaskCompleted(task, completions);
-        if (filter.completionStatus == CompletionStatus.completed && !done) {
+        if (filter.completionStatus == CompletionStatus.completed &&
+            !occ.completed) {
           return false;
         }
-        if (filter.completionStatus == CompletionStatus.pending && done) {
+        if (filter.completionStatus == CompletionStatus.pending &&
+            occ.completed) {
           return false;
         }
       }
       return true;
     }).toList(growable: false);
-  }
-
-  /// "Is the task's anchor occurrence completed?" — used by the completion
-  /// filter on the All Tasks screen. Same key scheme the notification
-  /// scheduler and toggle handlers use.
-  bool _isTaskCompleted(Task task, List<TaskCompletion> completions) {
-    final anchorId = _occurrenceKey(task.id, task.anchorDateTime);
-    return completions.any((c) => c.id == anchorId);
-  }
-
-  String _occurrenceKey(String taskId, DateTime dt) {
-    String pad(int v, [int w = 2]) => v.toString().padLeft(w, '0');
-    return '$taskId#${pad(dt.year, 4)}${pad(dt.month)}${pad(dt.day)}'
-        '${pad(dt.hour)}${pad(dt.minute)}';
   }
 
   DateTime _dateOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);

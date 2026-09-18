@@ -64,16 +64,41 @@ final completionsStreamProvider = StreamProvider<List<TaskCompletion>>((ref) {
 final taskFilterProvider =
     StateProvider<TaskFilter>((ref) => TaskFilter.empty);
 
-/// Filtered tasks — recomputed whenever tasks, completions, or the filter
-/// change. Completions are passed in so the completion-status filter axis
-/// can be applied without the caller re-implementing it.
-final filteredTasksProvider = Provider<List<Task>>((ref) {
+/// Every occurrence of every task from its anchor up to and including
+/// end-of-today, joined with per-occurrence completion state. Backs the
+/// All Tasks screen so a daily task shows one card per day it has been
+/// scheduled, not just one card at its anchor.
+final allTaskOccurrencesProvider = Provider<List<TaskOccurrence>>((ref) {
   final tasks = ref.watch(tasksStreamProvider).value ?? const <Task>[];
-  final filter = ref.watch(taskFilterProvider);
   final completions =
       ref.watch(completionsStreamProvider).value ?? const [];
+  final calc = ref.watch(recurrenceCalculatorProvider);
+
+  final now = DateTime.now();
+  final endOfToday =
+      DateTime(now.year, now.month, now.day, 23, 59, 59, 999);
+
+  final results = <TaskOccurrence>[];
+  for (final task in tasks) {
+    for (final dt in calc.occurrencesUpTo(task, until: endOfToday)) {
+      final occ = TaskOccurrence(task: task, scheduledAt: dt);
+      final done = completions.any((c) => c.id == occ.id);
+      results.add(
+        TaskOccurrence(task: task, scheduledAt: dt, completed: done),
+      );
+    }
+  }
+  return results;
+});
+
+/// Applies the active [TaskFilter] to [allTaskOccurrencesProvider].
+/// Filter axes (frequency, category, date range, completion status) all
+/// evaluate per-occurrence.
+final filteredOccurrencesProvider = Provider<List<TaskOccurrence>>((ref) {
+  final occurrences = ref.watch(allTaskOccurrencesProvider);
+  final filter = ref.watch(taskFilterProvider);
   final service = ref.watch(taskFilterServiceProvider);
-  return service.apply(tasks, filter, completions: completions);
+  return service.applyToOccurrences(occurrences, filter);
 });
 
 /// Occurrences for a specific date. Useful for the "today" screen.
@@ -95,11 +120,13 @@ final occurrencesForDateProvider =
         final occ = TaskOccurrence(task: task, scheduledAt: dt);
         final completed =
             completions.any((c) => c.id == occ.id);
-        results.add(TaskOccurrence(
-          task: task,
-          scheduledAt: dt,
-          completed: completed,
-        ));
+        results.add(
+          TaskOccurrence(
+            task: task,
+            scheduledAt: dt,
+            completed: completed,
+          ),
+        );
       }
     }
   }

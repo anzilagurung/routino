@@ -152,4 +152,109 @@ void main() {
       ]);
     });
   });
+
+  group('occurrencesUpTo', () {
+    test('once → returns the anchor if it is within range', () {
+      final t = task(
+        anchor: DateTime(2026, 9, 18),
+        time: const TimeOfDayValue(hour: 7, minute: 0),
+        recurrence: const Recurrence.once(),
+      );
+      final results = calc.occurrencesUpTo(t, until: DateTime(2026, 9, 20));
+      expect(results, [DateTime(2026, 9, 18, 7)]);
+    });
+
+    test('anchor after `until` → empty', () {
+      final t = task(
+        anchor: DateTime(2026, 12, 1),
+        time: const TimeOfDayValue(hour: 8, minute: 0),
+        recurrence: const Recurrence.daily(),
+      );
+      final results = calc.occurrencesUpTo(t, until: DateTime(2026, 9, 20));
+      expect(results, isEmpty);
+    });
+
+    test('daily → every day from anchor through `until` inclusive', () {
+      // Regression case for the reporter: daily task anchored Sep 17,
+      // viewed on Sep 18, should yield both Sep 17 and Sep 18 cards.
+      final t = task(
+        anchor: DateTime(2026, 9, 17),
+        time: const TimeOfDayValue(hour: 6, minute: 30),
+        recurrence: const Recurrence.daily(),
+      );
+      final results = calc.occurrencesUpTo(
+        t,
+        until: DateTime(2026, 9, 18, 23, 59, 59),
+      );
+      expect(results, [
+        DateTime(2026, 9, 17, 6, 30),
+        DateTime(2026, 9, 18, 6, 30),
+      ]);
+    });
+
+    test('weekly → only fires on selected weekdays', () {
+      // 2026-09-14 is a Monday. Weekdays Mon+Thu, range Sep 14 → Sep 24
+      // should yield Sep 14, 17, 21, 24.
+      final t = task(
+        anchor: DateTime(2026, 9, 14),
+        time: const TimeOfDayValue(hour: 11, minute: 0),
+        recurrence: const Recurrence.weekly(
+          weekdays: {DateTime.monday, DateTime.thursday},
+        ),
+      );
+      final results = calc.occurrencesUpTo(
+        t,
+        until: DateTime(2026, 9, 24, 23, 59, 59),
+      );
+      expect(results, [
+        DateTime(2026, 9, 14, 11),
+        DateTime(2026, 9, 17, 11),
+        DateTime(2026, 9, 21, 11),
+        DateTime(2026, 9, 24, 11),
+      ]);
+    });
+
+    test('monthly → only fires on selected days-of-month', () {
+      final t = task(
+        anchor: DateTime(2026, 9, 1),
+        time: const TimeOfDayValue(hour: 10, minute: 0),
+        recurrence: const Recurrence.monthly(daysOfMonth: {5, 20}),
+      );
+      final results = calc.occurrencesUpTo(
+        t,
+        until: DateTime(2026, 11, 15),
+      );
+      expect(results, [
+        DateTime(2026, 9, 5, 10),
+        DateTime(2026, 9, 20, 10),
+        DateTime(2026, 10, 5, 10),
+        DateTime(2026, 10, 20, 10),
+        DateTime(2026, 11, 5, 10),
+      ]);
+    });
+
+    test('daily with same-day `until` returns the single anchor firing', () {
+      final t = task(
+        anchor: DateTime(2026, 9, 18),
+        time: const TimeOfDayValue(hour: 8, minute: 0),
+        recurrence: const Recurrence.daily(),
+      );
+      final results = calc.occurrencesUpTo(
+        t,
+        until: DateTime(2026, 9, 18, 23, 59, 59),
+      );
+      expect(results, [DateTime(2026, 9, 18, 8)]);
+    });
+
+    test('weekly with empty weekdays returns empty', () {
+      final t = task(
+        anchor: DateTime(2026, 9, 14),
+        time: const TimeOfDayValue(hour: 11, minute: 0),
+        recurrence: const Recurrence.weekly(weekdays: <int>{}),
+      );
+      final results =
+          calc.occurrencesUpTo(t, until: DateTime(2026, 9, 30));
+      expect(results, isEmpty);
+    });
+  });
 }
