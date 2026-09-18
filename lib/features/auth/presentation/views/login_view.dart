@@ -95,16 +95,19 @@ class _LoginViewState extends ConsumerState<LoginView> {
           await _maybeOfferEnrollment(context);
         }
         if (!context.mounted) return;
-        // Defer navigation to the next frame so the provider graph has
-        // finished rebuilding for the new authenticated user before Home
-        // starts mounting. Without this, biometric login (which lacks the
-        // natural pause of the enrollment dialog) races with provider
-        // invalidation and triggers a "setState during build" warning.
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!context.mounted) return;
-          Navigator.of(context)
-              .pushNamedAndRemoveUntil(AppRoutes.home, (_) => false);
-        });
+        // Yield across the microtask queue before mounting Home. Firebase's
+        // authStateChanges emission and the downstream provider chain
+        // (currentUserIdProvider → categoryRepositoryProvider →
+        // categorySeederProvider) are still draining right after biometric
+        // login; navigating immediately makes HomeView.build's ref.watch
+        // race with that flush and trip "setState during build". A single
+        // post-frame callback (the previous fix) doesn't cover the biometric
+        // path — Future.delayed(Duration.zero) schedules a Timer(0), which
+        // fires only after the microtask queue is empty.
+        await Future<void>.delayed(Duration.zero);
+        if (!context.mounted) return;
+        Navigator.of(context)
+            .pushNamedAndRemoveUntil(AppRoutes.home, (_) => false);
       }
     });
 

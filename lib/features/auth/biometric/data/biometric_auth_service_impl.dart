@@ -1,6 +1,10 @@
+import 'package:dartz/dartz.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:local_auth/local_auth.dart';
+import 'package:local_auth/error_codes.dart' as auth_error;
 
+import '../../../../core/error/app_exception.dart';
 import '../domain/biometric_auth_service.dart';
 
 /// `local_auth` + `flutter_secure_storage`-backed implementation.
@@ -40,9 +44,11 @@ class BiometricAuthServiceImpl implements BiometricAuthService {
   }
 
   @override
-  Future<bool> authenticate({required String reason}) async {
+  Future<Either<AppException, bool>> authenticate({
+    required String reason,
+  }) async {
     try {
-      return await _auth.authenticate(
+      final ok = await _auth.authenticate(
         localizedReason: reason,
         options: const AuthenticationOptions(
           stickyAuth: true,
@@ -50,8 +56,45 @@ class BiometricAuthServiceImpl implements BiometricAuthService {
           useErrorDialogs: true,
         ),
       );
-    } catch (_) {
-      return false;
+      return Right(ok);
+    } on PlatformException catch (e) {
+      // Map known local_auth error codes to human-readable messages so the
+      // caller can surface a specific reason instead of a silent no-op.
+      switch (e.code) {
+        case auth_error.notEnrolled:
+          return const Left(
+            AppException.validation(
+              'No biometrics enrolled on this device. Enable fingerprint or '
+              'face unlock in device settings, then try again.',
+            ),
+          );
+        case auth_error.notAvailable:
+          return const Left(
+            AppException.validation(
+              'Biometric authentication is not available on this device.',
+            ),
+          );
+        case auth_error.lockedOut:
+          return const Left(
+            AppException.validation(
+              'Too many attempts. Try again in a moment.',
+            ),
+          );
+        case auth_error.permanentlyLockedOut:
+          return const Left(
+            AppException.validation(
+              'Biometric login is locked. Unlock with your device passcode.',
+            ),
+          );
+        default:
+          return Left(
+            AppException.unexpected(
+              'Biometric error: ${e.message ?? e.code}',
+            ),
+          );
+      }
+    } catch (e) {
+      return Left(AppException.unexpected(e.toString()));
     }
   }
 
@@ -88,4 +131,8 @@ class BiometricAuthServiceImpl implements BiometricAuthService {
   @override
   Future<void> markEnrollmentPromptSeen() =>
       _storage.write(key: _kPromptSeen, value: 'true');
+
+  @override
+  Future<void> resetEnrollmentPromptSeen() =>
+      _storage.delete(key: _kPromptSeen);
 }

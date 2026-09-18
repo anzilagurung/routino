@@ -19,9 +19,14 @@ abstract class BiometricAuthService {
   /// in Settings and the biometric button on Login.
   Future<bool> canUseBiometrics();
 
-  /// Prompts the OS biometric UI with [reason] as the sub-title. Returns
-  /// `true` when the user authenticated successfully.
-  Future<bool> authenticate({required String reason});
+  /// Prompts the OS biometric UI with [reason] as the sub-title.
+  ///
+  /// - `Right(true)` — the user authenticated successfully.
+  /// - `Right(false)` — the user cancelled the prompt (silent; callers
+  ///   should not show an error).
+  /// - `Left(AppException)` — a real error the caller should surface (no
+  ///   biometrics enrolled, lockout, hardware failure, etc.).
+  Future<Either<AppException, bool>> authenticate({required String reason});
 
   /// Persists [email] + [password] in device-encrypted storage. Called after
   /// the user opts in to biometric login.
@@ -42,6 +47,12 @@ abstract class BiometricAuthService {
   /// "enable biometric login?" dialog on every successful sign-in.
   Future<bool> hasSeenEnrollmentPrompt();
   Future<void> markEnrollmentPromptSeen();
+
+  /// Clears the one-shot enrollment-prompt flag so the next successful
+  /// sign-in can offer biometric enrollment again. Called when the
+  /// enrolled account changes (a different user signs up or in on the
+  /// same device).
+  Future<void> resetEnrollmentPromptSeen();
 }
 
 /// The auth repository layer wraps this in an [Either] — keeping the raw

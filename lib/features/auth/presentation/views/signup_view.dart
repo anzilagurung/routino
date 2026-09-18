@@ -37,11 +37,18 @@ class _SignupViewState extends ConsumerState<SignupView> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(authFormNotifierProvider, (prev, next) {
+    ref.listen(authFormNotifierProvider, (prev, next) async {
       if (next.error != null && next.error != prev?.error) {
         AppSnackbar.showError(context, next.error!.displayMessage);
       }
       if (next.signedIn && !(prev?.signedIn ?? false)) {
+        if (!context.mounted) return;
+        // Yield across the microtask queue so Firebase's authStateChanges
+        // emission and the downstream auth-derived provider chain drain
+        // before HomeView mounts — otherwise the first ref.watch in
+        // HomeView.build races the flush and trips "setState during build".
+        await Future<void>.delayed(Duration.zero);
+        if (!context.mounted) return;
         Navigator.of(context)
             .pushNamedAndRemoveUntil(AppRoutes.home, (_) => false);
       }

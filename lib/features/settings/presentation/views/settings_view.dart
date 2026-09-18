@@ -202,10 +202,17 @@ class SettingsView extends ConsumerWidget {
                   result.fold(
                     (err) =>
                         AppSnackbar.showError(context, err.displayMessage),
-                    (_) => Navigator.of(context).pushNamedAndRemoveUntil(
-                      AppRoutes.login,
-                      (_) => false,
-                    ),
+                    (_) {
+                      // Reset the presentation-layer form state so a stale
+                      // `signedIn: true` from the prior session doesn't
+                      // suppress the LoginView listener's navigation guard
+                      // on the next successful sign-in (email or biometric).
+                      ref.read(authFormNotifierProvider.notifier).reset();
+                      Navigator.of(context).pushNamedAndRemoveUntil(
+                        AppRoutes.login,
+                        (_) => false,
+                      );
+                    },
                   );
                 },
               ),

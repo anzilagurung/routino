@@ -37,15 +37,18 @@ class AuthFormNotifier extends Notifier<AuthFormState> {
     state = state.copyWith(submitting: true, error: null);
     final repo = ref.read(authRepositoryProvider);
     final result = await repo.signInWithEmail(email: email, password: password);
-    result.fold(
-      (err) => state = state.copyWith(submitting: false, error: err),
-      (_) => state = state.copyWith(
-        submitting: false,
-        signedIn: true,
-        // Stash for the "enable biometric?" prompt on Login.
-        lastEmailForEnrollment: email,
-        lastPasswordForEnrollment: password,
-      ),
+    await result.fold(
+      (err) async => state = state.copyWith(submitting: false, error: err),
+      (_) async {
+        await _clearBiometricIfAccountChanged(email);
+        state = state.copyWith(
+          submitting: false,
+          signedIn: true,
+          // Stash for the "enable biometric?" prompt on Login.
+          lastEmailForEnrollment: email,
+          lastPasswordForEnrollment: password,
+        );
+      },
     );
   }
 
@@ -53,15 +56,36 @@ class AuthFormNotifier extends Notifier<AuthFormState> {
     state = state.copyWith(submitting: true, error: null);
     final repo = ref.read(authRepositoryProvider);
     final result = await repo.signUpWithEmail(email: email, password: password);
-    result.fold(
-      (err) => state = state.copyWith(submitting: false, error: err),
-      (_) => state = state.copyWith(
-        submitting: false,
-        signedIn: true,
-        lastEmailForEnrollment: email,
-        lastPasswordForEnrollment: password,
-      ),
+    await result.fold(
+      (err) async => state = state.copyWith(submitting: false, error: err),
+      (_) async {
+        await _clearBiometricIfAccountChanged(email);
+        state = state.copyWith(
+          submitting: false,
+          signedIn: true,
+          lastEmailForEnrollment: email,
+          lastPasswordForEnrollment: password,
+        );
+      },
     );
+  }
+
+  /// If biometric was enrolled for a different account, wipe it so the new
+  /// user starts biometric-disabled. Resetting the prompt-seen flag lets the
+  /// enrollment dialog reappear for this new user on the current sign-in.
+  Future<void> _clearBiometricIfAccountChanged(String newEmail) async {
+    final biometric = ref.read(biometricAuthServiceProvider);
+    final existing = await biometric.readCredentials();
+    if (existing == null) return;
+    // Normalize before comparing — same Firebase account across capitalization
+    // or whitespace variation must not trip a false "account changed" wipe.
+    if (existing.email.trim().toLowerCase() ==
+        newEmail.trim().toLowerCase()) {
+      return;
+    }
+    await biometric.clearCredentials();
+    await biometric.resetEnrollmentPromptSeen();
+    ref.invalidate(biometricEnabledProvider);
   }
 
   /// Prompts biometrics; on success, retrieves stored credentials and signs
@@ -86,13 +110,22 @@ class AuthFormNotifier extends Notifier<AuthFormState> {
       return;
     }
 
-    final ok = await biometric.authenticate(
-      reason: 'Sign in to Routino',
+    final authResult =
+        await biometric.authenticate(reason: 'Sign in to Routino');
+    final proceed = authResult.fold(
+      (err) {
+        // Real biometric error (not enrolled, locked out, hardware issue) —
+        // surface it so the user knows why the prompt failed.
+        state = state.copyWith(authenticatingBiometric: false, error: err);
+        return false;
+      },
+      (ok) {
+        // Right(false) is a user cancellation — silent, no error.
+        if (!ok) state = state.copyWith(authenticatingBiometric: false);
+        return ok;
+      },
     );
-    if (!ok) {
-      state = state.copyWith(authenticatingBiometric: false);
-      return;
-    }
+    if (!proceed) return;
 
     final repo = ref.read(authRepositoryProvider);
     final result = await repo.signInWithEmail(
